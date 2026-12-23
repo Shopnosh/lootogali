@@ -1,0 +1,6 @@
+{
+  "name": "LootoGali — GPS Treasure & Reward Game",
+  "description": "Real-world GPS treasure hunting and reward platform with interactive radar map, 5 progression stages, daily riddle & boss rounds, free reward store with single-use vouchers, merchant verifier, admin box-dropper, and SHA-512 hash-chained anti-cheat security.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

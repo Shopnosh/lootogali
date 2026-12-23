@@ -1,0 +1,565 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'luxeverse77@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isMerchant() {
+      return isVerifiedUser() && (
+        isAdmin() ||
+        (exists(/databases/$(database)/documents/merchants/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/merchants/$(request.auth.uid)).data.active == true)
+      );
+    }
+
+    function isSha512Hex(val) {
+      return val is string && val.size() == 128 && val.matches('^[a-f0-9]{128}$');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidPlayer(data) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'city', 'role', 'coins', 'cashPkr',
+        'energy', 'stepsToday', 'distanceKm', 'boxesOpened', 'riddlesSolved',
+        'bossWins', 'invitesCount', 'stage', 'referralCode', 'lastHash',
+        'isLocked', 'securityFlags', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'displayName', 'city', 'role', 'coins', 'cashPkr',
+        'energy', 'stepsToday', 'distanceKm', 'boxesOpened', 'riddlesSolved',
+        'bossWins', 'invitesCount', 'stage', 'referralCode', 'lastHash',
+        'isLocked', 'securityFlags', 'lastClaimAt', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+      data.city is string && data.city.size() >= 1 && data.city.size() <= 48 &&
+      data.role in ['player', 'merchant', 'admin'] &&
+      data.coins is int && data.coins >= 0 && data.coins <= 10000000 &&
+      data.cashPkr is int && data.cashPkr >= 0 && data.cashPkr <= 10000000 &&
+      data.energy is int && data.energy >= 0 && data.energy <= 100 &&
+      data.stepsToday is int && data.stepsToday >= 0 && data.stepsToday <= 200000 &&
+      (data.distanceKm is int || data.distanceKm is float) && data.distanceKm >= 0 && data.distanceKm <= 50000 &&
+      data.boxesOpened is int && data.boxesOpened >= 0 && data.boxesOpened <= 1000000 &&
+      data.riddlesSolved is int && data.riddlesSolved >= 0 && data.riddlesSolved <= 1000000 &&
+      data.bossWins is int && data.bossWins >= 0 && data.bossWins <= 100000 &&
+      data.invitesCount is int && data.invitesCount >= 0 && data.invitesCount <= 100000 &&
+      data.stage is int && data.stage >= 1 && data.stage <= 5 &&
+      data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 20 &&
+      data.referralCode.matches('^LG-[A-Z0-9]{4,12}$') &&
+      data.lastHash is string && data.lastHash.size() >= 16 && data.lastHash.size() <= 128 &&
+      data.isLocked is bool &&
+      data.securityFlags is int && data.securityFlags >= 0 && data.securityFlags <= 10000 &&
+      (!('lastClaimAt' in data) || data.lastClaimAt is timestamp) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboard(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'city', 'stage', 'boxesOpened', 'coins', 'updatedAt']) &&
+      data.keys().hasOnly(['uid', 'displayName', 'city', 'stage', 'boxesOpened', 'coins', 'updatedAt']) &&
+      isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+      data.city is string && data.city.size() >= 1 && data.city.size() <= 48 &&
+      data.stage is int && data.stage >= 1 && data.stage <= 5 &&
+      data.boxesOpened is int && data.boxesOpened >= 0 && data.boxesOpened <= 1000000 &&
+      data.coins is int && data.coins >= 0 && data.coins <= 10000000 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerEntry(data) {
+      return data.keys().hasAll([
+        'ownerId', 'eventType', 'deltaCoins', 'balanceAfter',
+        'referenceId', 'prevHash', 'entryHash', 'algorithm', 'gpsVerified', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'eventType', 'deltaCoins', 'balanceAfter',
+        'referenceId', 'prevHash', 'entryHash', 'algorithm', 'gpsVerified', 'createdAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.eventType in ['BOX_CLAIM', 'RIDDLE_BONUS', 'BOSS_WIN', 'VOUCHER_REDEEM', 'PAYOUT_REQUEST', 'ADMIN_ADJUST', 'DAILY_STEP_BONUS', 'STREAK_BONUS'] &&
+      data.deltaCoins is int && data.deltaCoins >= -50000 && data.deltaCoins <= 1000 &&
+      data.balanceAfter is int && data.balanceAfter >= 0 && data.balanceAfter <= 10000000 &&
+      data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 128 &&
+      data.prevHash is string && data.prevHash.size() >= 16 && data.prevHash.size() <= 128 &&
+      isSha512Hex(data.entryHash) &&
+      data.algorithm == 'SHA-512-HMAC-CHAIN' &&
+      data.gpsVerified is bool &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidBoxClaim(data) {
+      return data.keys().hasAll(['ownerId', 'boxId', 'coinsEarned', 'distanceMeters', 'entryHash', 'claimedAt']) &&
+      data.keys().hasOnly(['ownerId', 'boxId', 'coinsEarned', 'distanceMeters', 'entryHash', 'claimedAt']) &&
+      isValidId(data.ownerId) &&
+      isValidId(data.boxId) &&
+      data.coinsEarned is int && data.coinsEarned >= 0 && data.coinsEarned <= 1000 &&
+      (data.distanceMeters is int || data.distanceMeters is float) && data.distanceMeters >= 0 && data.distanceMeters <= 100000 &&
+      isSha512Hex(data.entryHash) &&
+      data.claimedAt is timestamp;
+    }
+
+    function isValidTreasureBox(data) {
+      return data.keys().hasAll([
+        'title', 'description', 'city', 'tier', 'roundType', 'lat', 'lng',
+        'coinReward', 'sponsorName', 'voucherBonus', 'unlockStage', 'active', 'createdBy', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title', 'description', 'city', 'tier', 'roundType', 'lat', 'lng',
+        'coinReward', 'sponsorName', 'voucherBonus', 'unlockStage', 'active', 'createdBy', 'createdAt'
+      ]) &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+      data.description is string && data.description.size() >= 2 && data.description.size() <= 240 &&
+      data.city is string && data.city.size() >= 1 && data.city.size() <= 48 &&
+      data.tier in ['bronze', 'golden', 'vip'] &&
+      data.roundType in ['warmup', 'riddle', 'boss'] &&
+      (data.lat is int || data.lat is float) && data.lat >= -90 && data.lat <= 90 &&
+      (data.lng is int || data.lng is float) && data.lng >= -180 && data.lng <= 180 &&
+      data.coinReward is int && data.coinReward >= 1 && data.coinReward <= 500 &&
+      data.sponsorName is string && data.sponsorName.size() <= 80 &&
+      data.voucherBonus is string && data.voucherBonus.size() <= 80 &&
+      data.unlockStage is int && data.unlockStage >= 1 && data.unlockStage <= 5 &&
+      data.active is bool &&
+      isValidId(data.createdBy) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidVoucher(data) {
+      return data.keys().hasAll([
+        'ownerId', 'ownerName', 'code', 'itemId', 'itemTitle', 'partnerShop',
+        'coinCost', 'settlementPkr', 'status', 'securitySeal', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'ownerName', 'code', 'itemId', 'itemTitle', 'partnerShop',
+        'coinCost', 'settlementPkr', 'status', 'securitySeal', 'verifiedByUid', 'redeemedAt', 'createdAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60 &&
+      data.code is string && data.code.size() == 12 && data.code.matches('^LG-[A-Z0-9]{4}-[A-Z0-9]{4}$') &&
+      data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 48 &&
+      data.itemTitle is string && data.itemTitle.size() >= 2 && data.itemTitle.size() <= 80 &&
+      data.partnerShop is string && data.partnerShop.size() >= 2 && data.partnerShop.size() <= 80 &&
+      data.coinCost is int && data.coinCost >= 10 && data.coinCost <= 100000 &&
+      data.settlementPkr is int && data.settlementPkr >= 0 && data.settlementPkr <= 100000 &&
+      data.status in ['active', 'redeemed', 'expired'] &&
+      isSha512Hex(data.securitySeal) &&
+      (!('verifiedByUid' in data) || isValidId(data.verifiedByUid)) &&
+      (!('redeemedAt' in data) || data.redeemedAt is timestamp) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidPayoutRequest(data) {
+      return data.keys().hasAll([
+        'ownerId', 'ownerName', 'network', 'recipientRef', 'amountPkr',
+        'coinCost', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'ownerName', 'network', 'recipientRef', 'amountPkr',
+        'coinCost', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60 &&
+      data.network in ['Jazz', 'Zong', 'Telenor', 'Ufone', 'EasyPaisa', 'JazzCash', 'International Gift Card'] &&
+      data.recipientRef is string && data.recipientRef.size() >= 5 && data.recipientRef.size() <= 64 &&
+      data.amountPkr is int && data.amountPkr >= 10 && data.amountPkr <= 50000 &&
+      data.coinCost is int && data.coinCost >= 50 && data.coinCost <= 500000 &&
+      data.status in ['pending', 'sent', 'rejected'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSecurityAlert(data) {
+      return data.keys().hasAll(['ownerId', 'severity', 'alertType', 'summary', 'status', 'createdAt']) &&
+      data.keys().hasOnly(['ownerId', 'severity', 'alertType', 'summary', 'status', 'createdAt']) &&
+      isValidId(data.ownerId) &&
+      data.severity in ['info', 'warning', 'critical'] &&
+      data.alertType in ['GPS_TELEPORT', 'LOW_ACCURACY_SPOOF', 'BOT_TAP_ANOMALY', 'HASH_CHAIN_MISMATCH', 'DUPLICATE_CLAIM', 'MERCHANT_INVALID_CODE', 'SECURITY_DRILL'] &&
+      data.summary is string && data.summary.size() >= 4 && data.summary.size() <= 240 &&
+      data.status in ['open', 'resolved'] &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'createdAt']) &&
+      data.keys().hasOnly(['uid', 'createdAt']) &&
+      isValidId(data.uid) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidMerchant(data) {
+      return data.keys().hasAll(['uid', 'shopName', 'pinHash', 'active', 'createdAt']) &&
+      data.keys().hasOnly(['uid', 'shopName', 'pinHash', 'active', 'createdAt']) &&
+      isValidId(data.uid) &&
+      data.shopName is string && data.shopName.size() >= 2 && data.shopName.size() <= 80 &&
+      isSha512Hex(data.pinHash) &&
+      data.active is bool &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidStreak(data) {
+      return data.keys().hasAll(['ownerId', 'streakDays', 'lastCheckInDay', 'totalCheckIns', 'updatedAt']) &&
+      data.keys().hasOnly(['ownerId', 'streakDays', 'lastCheckInDay', 'totalCheckIns', 'updatedAt']) &&
+      isValidId(data.ownerId) &&
+      data.streakDays is int && data.streakDays >= 1 && data.streakDays <= 7 &&
+      data.lastCheckInDay is string && data.lastCheckInDay.size() == 10 &&
+      data.lastCheckInDay.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+      data.totalCheckIns is int && data.totalCheckIns >= 1 && data.totalCheckIns <= 100000 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidClan(data) {
+      return data.keys().hasAll(['name', 'city', 'leaderUid', 'leaderName', 'memberCount', 'weeklyScore', 'bossDamage', 'bossTarget', 'createdAt']) &&
+      data.keys().hasOnly(['name', 'city', 'leaderUid', 'leaderName', 'memberCount', 'weeklyScore', 'bossDamage', 'bossTarget', 'createdAt']) &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 48 &&
+      data.city is string && data.city.size() >= 1 && data.city.size() <= 48 &&
+      isValidId(data.leaderUid) &&
+      data.leaderName is string && data.leaderName.size() >= 1 && data.leaderName.size() <= 60 &&
+      data.memberCount is int && data.memberCount >= 1 && data.memberCount <= 500 &&
+      data.weeklyScore is int && data.weeklyScore >= 0 && data.weeklyScore <= 10000000 &&
+      data.bossDamage is int && data.bossDamage >= 0 && data.bossDamage <= 10000000 &&
+      data.bossTarget is int && data.bossTarget >= 100 && data.bossTarget <= 1000000 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidClanMessage(data) {
+      return data.keys().hasAll(['clanId', 'senderUid', 'senderName', 'text', 'createdAt']) &&
+      data.keys().hasOnly(['clanId', 'senderUid', 'senderName', 'text', 'createdAt']) &&
+      isValidId(data.clanId) &&
+      isValidId(data.senderUid) &&
+      data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+      data.text is string && data.text.size() >= 1 && data.text.size() <= 280 &&
+      data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Players (Private Owner/Admin Only)
+    match /players/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid) && isSignedIn() && isOwner(uid) &&
+        isValidPlayer(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().role == 'player' &&
+        incoming().coins == 0 &&
+        incoming().cashPkr == 0 &&
+        incoming().boxesOpened == 0 &&
+        incoming().riddlesSolved == 0 &&
+        incoming().bossWins == 0 &&
+        incoming().invitesCount == 0 &&
+        incoming().stage == 1 &&
+        incoming().isLocked == false &&
+        incoming().securityFlags == 0 &&
+        incoming().lastHash == 'GENESIS_LOOTOGALI_SHA512' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(uid) && isSignedIn() && isValidPlayer(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().referralCode == existing().referralCode &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          // Action: Claim Treasure Box / Round Reward (strict bounded delta)
+          (
+            isOwner(uid) &&
+            existing().isLocked == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'coins', 'boxesOpened', 'riddlesSolved', 'bossWins', 'stage',
+              'energy', 'lastHash', 'lastClaimAt', 'updatedAt'
+            ]) &&
+            incoming().coins >= existing().coins &&
+            incoming().coins <= existing().coins + 500 &&
+            incoming().boxesOpened >= existing().boxesOpened &&
+            incoming().boxesOpened <= existing().boxesOpened + 1 &&
+            incoming().riddlesSolved >= existing().riddlesSolved &&
+            incoming().riddlesSolved <= existing().riddlesSolved + 1 &&
+            incoming().bossWins >= existing().bossWins &&
+            incoming().bossWins <= existing().bossWins + 1 &&
+            incoming().stage >= existing().stage &&
+            incoming().stage <= existing().stage + 1 &&
+            incoming().lastClaimAt == request.time
+          ) ||
+          // Action: Redeem Voucher or Submit Payout (coins strictly decrease)
+          (
+            isOwner(uid) &&
+            existing().isLocked == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'lastHash', 'updatedAt']) &&
+            incoming().coins < existing().coins &&
+            incoming().coins >= 0
+          ) ||
+          // Action: Walk / Step & Energy Sync
+          (
+            isOwner(uid) &&
+            existing().isLocked == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['stepsToday', 'distanceKm', 'energy', 'updatedAt']) &&
+            incoming().stepsToday >= existing().stepsToday &&
+            incoming().stepsToday <= existing().stepsToday + 5000 &&
+            incoming().distanceKm >= existing().distanceKm &&
+            incoming().distanceKm <= existing().distanceKm + 5
+          ) ||
+          // Action: Record Security Flag (increment only; player cannot clear own flags)
+          (
+            isOwner(uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['securityFlags', 'updatedAt']) &&
+            incoming().securityFlags == existing().securityFlags + 1
+          ) ||
+          // Action: Update Display Profile
+          (
+            isOwner(uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'city', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      // Immutable Append-Only SHA-512 Ledger
+      match /ledger/{entryId} {
+        allow get: if isValidId(uid) && isValidId(entryId) && (isOwner(uid) || isAdmin());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin()) && resource.data.ownerId == uid;
+        allow create: if isValidId(uid) && isValidId(entryId) && isSignedIn() && isOwner(uid) &&
+          exists(/databases/$(database)/documents/players/$(uid)) &&
+          isValidLedgerEntry(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Single-Use Box Claims (prevents duplicate claiming)
+      match /claims/{boxId} {
+        allow get: if isValidId(uid) && isValidId(boxId) && (isOwner(uid) || isAdmin());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin()) && resource.data.ownerId == uid;
+        allow create: if isValidId(uid) && isValidId(boxId) && isSignedIn() && isOwner(uid) &&
+          exists(/databases/$(database)/documents/players/$(uid)) &&
+          !exists(/databases/$(database)/documents/players/$(uid)/claims/$(boxId)) &&
+          isValidBoxClaim(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().boxId == boxId &&
+          incoming().claimedAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Daily Check-In Streak Record (backward-compatible subcollection)
+      match /meta/{docId} {
+        allow get: if isValidId(uid) && isValidId(docId) && (isOwner(uid) || isAdmin());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin());
+        allow create: if isValidId(uid) && docId == 'streak' && isSignedIn() && isOwner(uid) &&
+          isValidStreak(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().streakDays == 1 &&
+          incoming().totalCheckIns == 1 &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && docId == 'streak' && isSignedIn() && isOwner(uid) &&
+          isValidStreak(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().totalCheckIns == existing().totalCheckIns + 1 &&
+          incoming().lastCheckInDay != existing().lastCheckInDay &&
+          incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    // 2. Public-Safe Leaderboard Projection (Zero PII)
+    match /leaderboard/{uid} {
+      allow get: if isValidId(uid) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.coins >= 0;
+      allow create, update: if isValidId(uid) && isSignedIn() && isValidLeaderboard(incoming()) && (
+        isAdmin() ||
+        (
+          isOwner(uid) &&
+          incoming().uid == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/players/$(uid)) &&
+          incoming().coins <= getAfter(/databases/$(database)/documents/players/$(uid)).data.coins
+        )
+      );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // 3. Treasure Boxes (Admin Controlled Placement)
+    match /treasure_boxes/{boxId} {
+      allow get: if isValidId(boxId) && isSignedIn();
+      allow list: if isSignedIn() && (resource.data.active == true || isAdmin());
+      allow create: if isValidId(boxId) && isAdmin() && isValidTreasureBox(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(boxId) && isAdmin() && isValidTreasureBox(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(boxId) && isAdmin();
+    }
+
+    // 4. Single-Use Vouchers (Terminal State Locking)
+    match /vouchers/{voucherId} {
+      allow get: if isValidId(voucherId) && isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isMerchant());
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isMerchant());
+      allow create: if isValidId(voucherId) && isSignedIn() &&
+        isValidVoucher(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'active' &&
+        !('verifiedByUid' in incoming()) &&
+        !('redeemedAt' in incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(voucherId) && isMerchant() && isValidVoucher(incoming()) &&
+        existing().status == 'active' &&
+        incoming().status == 'redeemed' &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().code == existing().code &&
+        incoming().coinCost == existing().coinCost &&
+        incoming().settlementPkr == existing().settlementPkr &&
+        incoming().securitySeal == existing().securitySeal &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().verifiedByUid == request.auth.uid &&
+        incoming().redeemedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedByUid', 'redeemedAt']);
+      allow delete: if false;
+    }
+
+    // 5. Payout / Mobile Load Requests
+    match /payout_requests/{reqId} {
+      allow get: if isValidId(reqId) && isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(reqId) && isSignedIn() &&
+        isValidPayoutRequest(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(reqId) && isAdmin() && isValidPayoutRequest(incoming()) &&
+        existing().status == 'pending' &&
+        incoming().status in ['sent', 'rejected'] &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().amountPkr == existing().amountPkr &&
+        incoming().coinCost == existing().coinCost &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 6. Immutable Security Alerts Log
+    match /security_alerts/{alertId} {
+      allow get: if isValidId(alertId) && isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(alertId) && isSignedIn() &&
+        isValidSecurityAlert(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(alertId) && isAdmin() && isValidSecurityAlert(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().alertType == existing().alertType &&
+        incoming().severity == existing().severity &&
+        incoming().summary == existing().summary &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().status == 'resolved' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    // 7. Admin Role Grants
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, delete: if isValidId(uid) && isAdmin() && isValidAdmin(incoming());
+      allow update: if false;
+    }
+
+    // 8. Merchant Verifier Records (SHA-512 PIN Hash)
+    match /merchants/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(uid) && isAdmin() && isValidMerchant(incoming()) &&
+        incoming().createdAt == request.time;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // 9. Clan Squads & Weekly Raid Teams
+    match /clans/{clanId} {
+      allow get, list: if isSignedIn();
+      allow create: if isValidId(clanId) && isSignedIn() &&
+        isValidClan(incoming()) &&
+        incoming().leaderUid == request.auth.uid &&
+        incoming().memberCount == 1 &&
+        incoming().weeklyScore == 0 &&
+        incoming().bossDamage == 0 &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(clanId) && isSignedIn() && isValidClan(incoming()) &&
+        incoming().name == existing().name &&
+        incoming().city == existing().city &&
+        incoming().leaderUid == existing().leaderUid &&
+        incoming().leaderName == existing().leaderName &&
+        incoming().bossTarget == existing().bossTarget &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberCount']) &&
+            incoming().memberCount == existing().memberCount + 1
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['weeklyScore', 'bossDamage']) &&
+            incoming().weeklyScore >= existing().weeklyScore &&
+            incoming().weeklyScore <= existing().weeklyScore + 500 &&
+            incoming().bossDamage >= existing().bossDamage &&
+            incoming().bossDamage <= existing().bossDamage + 500
+          )
+        );
+      allow delete: if isValidId(clanId) && isAdmin();
+
+      // Real-Time Clan Squad Chat (Append-only)
+      match /messages/{msgId} {
+        allow get, list: if isValidId(clanId) && isSignedIn();
+        allow create: if isValidId(clanId) && isValidId(msgId) && isSignedIn() &&
+          exists(/databases/$(database)/documents/clans/$(clanId)) &&
+          isValidClanMessage(incoming()) &&
+          incoming().clanId == clanId &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(clanId) && isValidId(msgId) && isAdmin();
+      }
+    }
+  }
+}

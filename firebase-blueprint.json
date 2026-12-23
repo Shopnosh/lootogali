@@ -1,0 +1,274 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Private owner/admin player account and economy state (zero email/phone PII stored here).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "role": { "type": "string", "enum": ["player", "merchant", "admin"] },
+        "coins": { "type": "integer" },
+        "cashPkr": { "type": "integer" },
+        "energy": { "type": "integer" },
+        "stepsToday": { "type": "integer" },
+        "distanceKm": { "type": "number" },
+        "boxesOpened": { "type": "integer" },
+        "riddlesSolved": { "type": "integer" },
+        "bossWins": { "type": "integer" },
+        "invitesCount": { "type": "integer" },
+        "stage": { "type": "integer" },
+        "referralCode": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^LG-[A-Z0-9]{4,12}$" },
+        "lastHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "isLocked": { "type": "boolean" },
+        "securityFlags": { "type": "integer" },
+        "lastClaimAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "city", "role", "coins", "cashPkr", "energy", "stepsToday", "distanceKm", "boxesOpened", "riddlesSolved", "bossWins", "invitesCount", "stage", "referralCode", "lastHash", "isLocked", "securityFlags", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public-safe leaderboard projection containing zero PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "stage": { "type": "integer" },
+        "boxesOpened": { "type": "integer" },
+        "coins": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "city", "stage", "boxesOpened", "coins", "updatedAt"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Immutable append-only SHA-512 hash-chained coin and event ledger entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": { "type": "string", "enum": ["BOX_CLAIM", "RIDDLE_BONUS", "BOSS_WIN", "VOUCHER_REDEEM", "PAYOUT_REQUEST", "ADMIN_ADJUST", "DAILY_STEP_BONUS", "STREAK_BONUS"] },
+        "deltaCoins": { "type": "integer" },
+        "balanceAfter": { "type": "integer" },
+        "referenceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "prevHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "entryHash": { "type": "string", "minLength": 128, "maxLength": 128, "pattern": "^[a-f0-9]{128}$" },
+        "algorithm": { "type": "string", "enum": ["SHA-512-HMAC-CHAIN"] },
+        "gpsVerified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "eventType", "deltaCoins", "balanceAfter", "referenceId", "prevHash", "entryHash", "algorithm", "gpsVerified", "createdAt"]
+    },
+    "BoxClaim": {
+      "title": "BoxClaim",
+      "description": "Single-use claim receipt preventing duplicate box looting.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "boxId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coinsEarned": { "type": "integer" },
+        "distanceMeters": { "type": "number" },
+        "entryHash": { "type": "string", "minLength": 128, "maxLength": 128, "pattern": "^[a-f0-9]{128}$" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "boxId", "coinsEarned", "distanceMeters", "entryHash", "claimedAt"]
+    },
+    "TreasureBox": {
+      "title": "TreasureBox",
+      "description": "Geolocated treasure box placed by administrators or partner sponsors.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "tier": { "type": "string", "enum": ["bronze", "golden", "vip"] },
+        "roundType": { "type": "string", "enum": ["warmup", "riddle", "boss"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "coinReward": { "type": "integer" },
+        "sponsorName": { "type": "string", "maxLength": 80 },
+        "voucherBonus": { "type": "string", "maxLength": 80 },
+        "unlockStage": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "city", "tier", "roundType", "lat", "lng", "coinReward", "sponsorName", "voucherBonus", "unlockStage", "active", "createdBy", "createdAt"]
+    },
+    "Voucher": {
+      "title": "Voucher",
+      "description": "Single-use reward voucher redeemed with coins and verified by partner merchants.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "code": { "type": "string", "minLength": 12, "maxLength": 12, "pattern": "^LG-[A-Z0-9]{4}-[A-Z0-9]{4}$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "itemTitle": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "partnerShop": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "coinCost": { "type": "integer" },
+        "settlementPkr": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "redeemed", "expired"] },
+        "securitySeal": { "type": "string", "minLength": 128, "maxLength": 128, "pattern": "^[a-f0-9]{128}$" },
+        "verifiedByUid": { "type": "string", "maxLength": 128 },
+        "redeemedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerName", "code", "itemId", "itemTitle", "partnerShop", "coinCost", "settlementPkr", "status", "securitySeal", "createdAt"]
+    },
+    "PayoutRequest": {
+      "title": "PayoutRequest",
+      "description": "Mobile load or cashout claim submitted by a player for admin fulfillment.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "network": { "type": "string", "enum": ["Jazz", "Zong", "Telenor", "Ufone", "EasyPaisa", "JazzCash", "International Gift Card"] },
+        "recipientRef": { "type": "string", "minLength": 5, "maxLength": 64 },
+        "amountPkr": { "type": "integer" },
+        "coinCost": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "sent", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerName", "network", "recipientRef", "amountPkr", "coinCost", "status", "createdAt", "updatedAt"]
+    },
+    "SecurityAlert": {
+      "title": "SecurityAlert",
+      "description": "Immutable tamper/cheat/anomaly alert recorded by the anti-cheat engine.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "alertType": { "type": "string", "enum": ["GPS_TELEPORT", "LOW_ACCURACY_SPOOF", "BOT_TAP_ANOMALY", "HASH_CHAIN_MISMATCH", "DUPLICATE_CLAIM", "MERCHANT_INVALID_CODE", "SECURITY_DRILL"] },
+        "summary": { "type": "string", "minLength": 4, "maxLength": 240 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "severity", "alertType", "summary", "status", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Document existence grants administrative privileges.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "MerchantRecord": {
+      "title": "MerchantRecord",
+      "description": "Authorized partner shopkeeper record with SHA-512 hashed verification PIN.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "pinHash": { "type": "string", "minLength": 128, "maxLength": 128, "pattern": "^[a-f0-9]{128}$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "shopName", "pinHash", "active", "createdAt"]
+    },
+    "DailyStreakRecord": {
+      "title": "DailyStreakRecord",
+      "description": "7-day daily check-in streak tracker stored under each player.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "streakDays": { "type": "integer" },
+        "lastCheckInDay": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "totalCheckIns": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "streakDays", "lastCheckInDay", "totalCheckIns", "updatedAt"]
+    },
+    "ClanSquad": {
+      "title": "ClanSquad",
+      "description": "Neighborhood clan squad competing in weekly boss raids.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "leaderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "leaderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "memberCount": { "type": "integer" },
+        "weeklyScore": { "type": "integer" },
+        "bossDamage": { "type": "integer" },
+        "bossTarget": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "city", "leaderUid", "leaderName", "memberCount", "weeklyScore", "bossDamage", "bossTarget", "createdAt"]
+    },
+    "ClanMessage": {
+      "title": "ClanMessage",
+      "description": "Immutable live chat message inside a neighborhood clan squad.",
+      "type": "object",
+      "properties": {
+        "clanId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clanId", "senderUid", "senderName", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/players/{uid}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Private player economy & progression profile; owner/admin read only."
+    },
+    "/players/{uid}/ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Append-only SHA-512 hash-chained coin ledger."
+    },
+    "/players/{uid}/claims/{boxId}": {
+      "schema": { "$ref": "#/entities/BoxClaim" },
+      "description": "Single-use treasure box claim receipt."
+    },
+    "/leaderboard/{uid}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public-safe non-PII leaderboard entries."
+    },
+    "/treasure_boxes/{boxId}": {
+      "schema": { "$ref": "#/entities/TreasureBox" },
+      "description": "Geolocated treasure boxes created and managed by admins."
+    },
+    "/vouchers/{voucherId}": {
+      "schema": { "$ref": "#/entities/Voucher" },
+      "description": "Single-use reward vouchers with terminal redeemed state locking."
+    },
+    "/payout_requests/{reqId}": {
+      "schema": { "$ref": "#/entities/PayoutRequest" },
+      "description": "Mobile load and cashout payout queue."
+    },
+    "/security_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/SecurityAlert" },
+      "description": "Immutable anti-cheat and security event log."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role grant records."
+    },
+    "/merchants/{uid}": {
+      "schema": { "$ref": "#/entities/MerchantRecord" },
+      "description": "Authorized merchant verifier records."
+    },
+    "/players/{uid}/meta/{docId}": {
+      "schema": { "$ref": "#/entities/DailyStreakRecord" },
+      "description": "Daily check-in streak metadata per player."
+    },
+    "/clans/{clanId}": {
+      "schema": { "$ref": "#/entities/ClanSquad" },
+      "description": "Neighborhood clan squads competing in weekly boss raids."
+    },
+    "/clans/{clanId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/ClanMessage" },
+      "description": "Real-time append-only clan squad chat messages."
+    }
+  }
+}
