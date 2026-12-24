@@ -5,13 +5,16 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type User,
 } from 'firebase/auth';
 import {
   ArrowLeft,
+  Check,
   CheckCircle2,
+  Copy,
   Eye,
   EyeOff,
   Lock,
@@ -69,55 +72,98 @@ export function rememberAccount(user: User, fallbackName?: string) {
   }
 }
 
-function mapAuthError(err: unknown, lang: Language): string {
+function mapAuthError(err: unknown, lang: Language): { message: string; code: string } {
   const code =
     typeof err === 'object' && err !== null && 'code' in err
       ? String((err as { code: unknown }).code)
-      : '';
+      : 'auth/unknown';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
   switch (code) {
     case 'auth/operation-not-allowed':
-      return lang === 'ur'
-        ? 'Email/Password login abhi Firebase Console mein off hai. Abhi Google button se login karein, ya Firebase Console -> Authentication -> Sign-in method -> Email/Password ON karein.'
-        : 'Email/Password sign-in is disabled in Firebase Console. Use Google Sign-In now, or enable Email/Password under Authentication -> Sign-in method.';
+      return {
+        code,
+        message:
+          lang === 'ur'
+            ? 'Yeh login method Firebase Console mein OFF hai. Firebase Console → Authentication → Sign-in method → Email/Password aur Google dono ON karein.'
+            : 'This sign-in method is turned OFF in Firebase Console. Enable both Email/Password and Google under Authentication → Sign-in method.',
+      };
     case 'auth/popup-blocked':
-      return lang === 'ur'
-        ? 'Browser ne login popup block kar diya. Address bar se popups allow karein aur dobara click karein.'
-        : 'Your browser blocked the sign-in popup. Allow popups for this site and try again.';
+      return {
+        code,
+        message:
+          lang === 'ur'
+            ? 'Mobile/browser ne popup block kiya. "Google Redirect Login" button dabayein ya popups allow karein.'
+            : 'Popup was blocked by your browser. Tap the Redirect Sign-In button below or allow popups.',
+      };
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
-      return lang === 'ur'
-        ? 'Login popup band ho gaya. Dobara koshish karein.'
-        : 'Sign-in window was closed before completing.';
+      return {
+        code,
+        message:
+          lang === 'ur'
+            ? 'Login window band ho gayi. Dobara try karein.'
+            : 'Sign-in window was closed before completing.',
+      };
     case 'auth/unauthorized-domain':
-      return lang === 'ur'
-        ? 'Yeh domain Firebase Authorized Domains mein add nahi hai. Netlify/Preview domain ko Firebase Console -> Authentication -> Settings -> Authorized domains mein add karein.'
-        : 'Add this domain to Firebase Console -> Authentication -> Settings -> Authorized domains.';
+      return {
+        code,
+        message:
+          lang === 'ur'
+            ? `Domain "${host}" Firebase Authorized Domains mein add nahi hai. Neeche se copy kar ke Firebase Console → Authentication → Settings → Authorized domains mein paste karein.`
+            : `Domain "${host}" is not authorized in Firebase yet. Copy it below and add it under Authentication → Settings → Authorized domains.`,
+      };
     case 'auth/email-already-in-use':
-      return lang === 'ur'
-        ? 'Yeh email pehle se registered hai. Sign In tab se login karein.'
-        : 'This email is already registered. Switch to Sign In instead.';
+      return {
+        code,
+        message:
+          lang === 'ur'
+            ? 'Yeh email pehle se registered hai. Sign In tab se login karein.'
+            : 'This email is already registered. Switch to Sign In instead.',
+      };
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return lang === 'ur'
-        ? 'Email ya password ghalat hai. Check karein ya Forgot Password use karein.'
-        : 'Incorrect email or password. Double-check your details or reset password.';
+      return {
+        code,
+        message:
+          lang === 'ur'
+            ? 'Email ya password ghalat hai. Check karein ya Forgot Password use karein.'
+            : 'Incorrect email or password. Double-check your details or reset password.',
+      };
     case 'auth/weak-password':
-      return lang === 'ur'
-        ? 'Password kam az kam 6 characters ka hona chahiye.'
-        : 'Password must be at least 6 characters long.';
+      return {
+        code,
+        message:
+          lang === 'ur'
+            ? 'Password kam az kam 6 characters ka hona chahiye.'
+            : 'Password must be at least 6 characters long.',
+      };
     case 'auth/invalid-email':
-      return lang === 'ur' ? 'Durust email address likhein.' : 'Enter a valid email address.';
+      return {
+        code,
+        message: lang === 'ur' ? 'Durust email address likhein.' : 'Enter a valid email address.',
+      };
     case 'auth/too-many-requests':
-      return lang === 'ur'
-        ? 'Bohat zyada koshishein ho chuki hain. Thori dair baad try karein.'
-        : 'Too many attempts. Please wait a moment and try again.';
+      return {
+        code,
+        message:
+          lang === 'ur'
+            ? 'Bohat zyada koshishein ho chuki hain. Thori dair baad try karein.'
+            : 'Too many attempts. Please wait a moment and try again.',
+      };
     case 'auth/network-request-failed':
-      return lang === 'ur'
-        ? 'Internet connection check karein aur dobara try karein.'
-        : 'Network error. Check your internet connection and retry.';
+      return {
+        code,
+        message:
+          lang === 'ur'
+            ? 'Internet connection check karein aur dobara try karein.'
+            : 'Network error. Check your internet connection and retry.',
+      };
     default:
-      return err instanceof Error ? err.message : 'Authentication failed. Please retry.';
+      return {
+        code,
+        message: err instanceof Error ? err.message : 'Authentication failed. Please retry.',
+      };
   }
 }
 
@@ -163,8 +209,18 @@ export function AuthModal({
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [copiedHost, setCopiedHost] = useState(false);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [recents, setRecents] = useState<RecentAccount[]>([]);
+
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  const showError = (err: unknown) => {
+    const mapped = mapAuthError(err, lang);
+    setErrorMsg(mapped.message);
+    setErrorCode(mapped.code);
+  };
 
   useEffect(() => {
     setRecents(loadRecentAccounts());
@@ -172,13 +228,18 @@ export function AuthModal({
 
   const strength = getPasswordStrength(password);
 
-  const handleGoogleLogin = async (forcePicker = true) => {
+  const handleGoogleLogin = async (forcePicker = true, useRedirect = false) => {
     setErrorMsg(null);
+    setErrorCode(null);
     setInfoMsg(null);
     setBusy(true);
     try {
       if (forcePicker) {
         googleProvider.setCustomParameters({ prompt: 'select_account' });
+      }
+      if (useRedirect) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
       }
       const cred = await signInWithPopup(auth, googleProvider);
       rememberAccount(cred.user);
@@ -189,7 +250,7 @@ export function AuthModal({
       );
       onClose();
     } catch (err) {
-      setErrorMsg(mapAuthError(err, lang));
+      showError(err);
     } finally {
       setBusy(false);
     }
@@ -210,7 +271,7 @@ export function AuthModal({
       );
       onClose();
     } catch (err) {
-      setErrorMsg(mapAuthError(err, lang));
+      showError(err);
     } finally {
       setBusy(false);
     }
@@ -255,7 +316,7 @@ export function AuthModal({
       );
       onClose();
     } catch (err) {
-      setErrorMsg(mapAuthError(err, lang));
+      showError(err);
     } finally {
       setBusy(false);
     }
@@ -274,7 +335,7 @@ export function AuthModal({
           : 'Password reset link sent. Check your inbox and spam folder.',
       );
     } catch (err) {
-      setErrorMsg(mapAuthError(err, lang));
+      showError(err);
     } finally {
       setBusy(false);
     }
@@ -293,7 +354,7 @@ export function AuthModal({
           : 'Signed out. Sign in or create a different player account below.',
       );
     } catch (err) {
-      setErrorMsg(mapAuthError(err, lang));
+      showError(err);
     } finally {
       setBusy(false);
     }
@@ -390,9 +451,41 @@ export function AuthModal({
           )}
 
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-red-500/12 border border-red-400/30 text-xs text-red-200 flex items-start gap-2 leading-relaxed">
-              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
+            <div className="p-3 rounded-xl bg-red-500/12 border border-red-400/30 text-xs text-red-200 space-y-2 leading-relaxed">
+              <div className="flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div>{errorMsg}</div>
+                  {errorCode && (
+                    <div className="font-mono text-[10px] text-red-300/80">
+                      Error code: {errorCode}
+                    </div>
+                  )}
+                </div>
+              </div>
+              {errorCode === 'auth/unauthorized-domain' && currentHost && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(currentHost);
+                    setCopiedHost(true);
+                    window.setTimeout(() => setCopiedHost(false), 1800);
+                  }}
+                  className="h-8 px-3 rounded-lg bg-[#0B1518] border border-white/15 text-[11px] font-mono text-[#F0B429] inline-flex items-center gap-1.5"
+                >
+                  {copiedHost ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedHost ? 'Copied!' : `Copy domain: ${currentHost}`}
+                </button>
+              )}
+              {errorCode === 'auth/popup-blocked' && (
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleLogin(true, true)}
+                  className="h-8 px-3 rounded-lg bg-[#F0B429] text-[#0B1518] text-[11px] font-bold"
+                >
+                  {lang === 'ur' ? 'Google Redirect Login Try Karein' : 'Use Redirect Sign-In'}
+                </button>
+              )}
             </div>
           )}
 

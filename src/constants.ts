@@ -325,7 +325,15 @@ export const RIDDLES: RiddleItem[] = [
   },
 ];
 
-export function buildCityStarterBoxes(city: CityPreset, creatorUid = 'system_starter', isLocalPreview = false): TreasureBox[] {
+export function buildNearbyWalkingBoxes(
+  centerLat: number,
+  centerLng: number,
+  areaLabel: string,
+  creatorUid = 'system_walk',
+  isLocalPreview = true,
+  customLandmarks?: string[],
+): TreasureBox[] {
+  // Exact walking-distance offsets around player (~55m to ~300m so every box is reachable on foot)
   const offsets: Array<{
     suffix: string;
     dLat: number;
@@ -337,93 +345,102 @@ export function buildCityStarterBoxes(city: CityPreset, creatorUid = 'system_sta
     voucherBonus: string;
     unlockStage: number;
     desc: string;
+    dirLabel: string;
   }> = [
     {
       suffix: 'warmup-1',
-      dLat: 0.00058,
-      dLng: 0.00046,
+      dLat: 0.00042,
+      dLng: 0.00028,
       tier: 'bronze',
       roundType: 'warmup',
-      coinReward: 20,
-      sponsorName: 'Gali Community Drop',
+      coinReward: 25,
+      sponsorName: 'Gali Corner Drop',
       voucherBonus: '',
       unlockStage: 1,
-      desc: 'Morning warmup box ~80m northeast on the main footpath.',
+      desc: 'Easy warmup box just ~55m walk from your spot.',
+      dirLabel: 'North-East Lane',
     },
     {
       suffix: 'warmup-2',
-      dLat: -0.00082,
-      dLng: 0.00095,
+      dLat: -0.00062,
+      dLng: 0.00058,
       tier: 'bronze',
       roundType: 'warmup',
-      coinReward: 30,
+      coinReward: 35,
       sponsorName: 'Neighborhood Walk',
       voucherBonus: '',
       unlockStage: 1,
-      desc: 'Quick bronze street chest tucked by the southeast corner lane.',
+      desc: 'Quick bronze street chest ~95m walk along the nearby lane.',
+      dirLabel: 'South-East Street',
     },
     {
       suffix: 'riddle-1',
-      dLat: 0.00175,
-      dLng: -0.0012,
+      dLat: 0.00095,
+      dLng: -0.00078,
       tier: 'golden',
       roundType: 'riddle',
-      coinReward: 90,
-      sponsorName: 'Park Heritage Clue',
+      coinReward: 95,
+      sponsorName: 'Mohalla Riddle Spot',
       voucherBonus: '',
       unlockStage: 1,
-      desc: 'Solve a 10-second Urdu/English paheli to pop this golden chest.',
+      desc: 'Solve a 10s Urdu/English paheli ~135m away to open.',
+      dirLabel: 'North-West Corner',
     },
     {
       suffix: 'vip-1',
-      dLat: -0.00155,
-      dLng: -0.00165,
+      dLat: -0.00118,
+      dLng: -0.00112,
       tier: 'vip',
       roundType: 'riddle',
       coinReward: 200,
       sponsorName: 'Chai Chowk Partner Cafe',
       voucherBonus: 'Free 1 Cup Chai',
       unlockStage: 1,
-      desc: 'Sponsor VIP chest parked outside our verified cafe partner.',
+      desc: 'Sponsor VIP chest ~180m walk with a bonus chai voucher.',
+      dirLabel: 'West Market Road',
     },
     {
       suffix: 'boss-1',
-      dLat: 0.00245,
-      dLng: 0.00195,
+      dLat: 0.00168,
+      dLng: 0.00135,
       tier: 'vip',
       roundType: 'boss',
       coinReward: 250,
-      sponsorName: 'Mega Evening Boss Vault',
+      sponsorName: 'Evening Mega Boss Vault',
       voucherBonus: 'Free Burger Deal Ticket',
       unlockStage: 1,
-      desc: 'Break the vault lock in the rapid tap mini-game before rivals claim it.',
+      desc: 'Tap-lock Mega Boss vault ~235m walk away!',
+      dirLabel: 'Main Chowk North',
     },
     {
       suffix: 'golden-2',
-      dLat: -0.00265,
-      dLng: 0.00215,
+      dLat: -0.00192,
+      dLng: 0.00148,
       tier: 'golden',
       roundType: 'riddle',
       coinReward: 140,
       sponsorName: 'Bazaar Courtyard Drop',
       voucherBonus: '',
       unlockStage: 1,
-      desc: 'High-value golden cache rewarding sharp riddle solvers.',
+      desc: 'High-value golden cache ~270m walk from center.',
+      dirLabel: 'South Bazaar Gate',
     },
   ];
 
+  const safeSlug = areaLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24) || 'live';
+
   return offsets.map((o, idx) => {
-    const landmark = city.landmarks[idx] || `${city.name} Drop #${idx + 1}`;
+    const landmark = customLandmarks?.[idx] || `${areaLabel} — ${o.dirLabel}`;
     return {
-      id: `${city.id}-${o.suffix}`,
+      id: `${safeSlug}-${o.suffix}`,
       title: landmark,
       description: o.desc,
-      city: city.name,
-      areaName: `${landmark} · ${city.name}`,
+      city: areaLabel,
+      areaName: `${landmark}`,
       tier: o.tier,
       roundType: o.roundType,
-      lat: Number((city.lat + o.dLat).toFixed(6)),
-      lng: Number((city.lng + o.dLng).toFixed(6)),
+      lat: Number((centerLat + o.dLat).toFixed(6)),
+      lng: Number((centerLng + o.dLng).toFixed(6)),
       coinReward: o.coinReward,
       sponsorName: o.sponsorName,
       voucherBonus: o.voucherBonus,
@@ -433,6 +450,10 @@ export function buildCityStarterBoxes(city: CityPreset, creatorUid = 'system_sta
       isLocalPreview,
     };
   });
+}
+
+export function buildCityStarterBoxes(city: CityPreset, creatorUid = 'system_starter', isLocalPreview = false): TreasureBox[] {
+  return buildNearbyWalkingBoxes(city.lat, city.lng, city.name, creatorUid, isLocalPreview, city.landmarks);
 }
 
 export function getStageForStats(boxesOpened: number, invitesCount: number, distanceKm: number, bossWins: number): StageDefinition {

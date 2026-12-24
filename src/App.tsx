@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
+import { getRedirectResult, onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import {
   Coins,
@@ -29,8 +29,8 @@ import { StoreView } from './components/StoreView';
 import { TreasureMapView } from './components/TreasureMapView';
 import {
   ADMIN_EMAIL,
-  ASSETS,
   buildCityStarterBoxes,
+  buildNearbyWalkingBoxes,
   CITY_PRESETS,
   STAGES,
 } from './constants';
@@ -118,7 +118,10 @@ function LootoGaliApp() {
     isSimulated: true,
   });
   const lastCoordRef = useRef<GeoCoord>(playerCoord);
+  const watchIdRef = useRef<number | null>(null);
   const [gpsMode, setGpsMode] = useState<'sim' | 'real'>('sim');
+  const [gpsWatching, setGpsWatching] = useState(false);
+  const [liveAnchor, setLiveAnchor] = useState<{ lat: number; lng: number; label: string } | null>(null);
   const [gpsMessage, setGpsMessage] = useState<string | null>(null);
   const [radarActive, setRadarActive] = useState(false);
   const [selectedBox, setSelectedBox] = useState<TreasureBox | null>(null);
@@ -147,15 +150,35 @@ function LootoGaliApp() {
     window.setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3500);
   }, []);
 
-  // Boot connectivity check + optional evening Mega Boss alert
+  // Boot connectivity check, mobile Google redirect completion & optional Mega Boss alert
   useEffect(() => {
     void testConnection();
+    getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) {
+          rememberAccount(res.user, res.user.displayName || res.user.email || 'Explorer');
+          showToast(
+            lang === 'ur'
+              ? `Khush aamdeed, ${res.user.displayName || res.user.email}!`
+              : `Welcome back, ${res.user.displayName || res.user.email}!`,
+          );
+        }
+      })
+      .catch((err) => {
+        console.warn('Redirect sign-in note:', err);
+      });
     if (isBossAlertsEnabled() && isMegaBossWindowNow()) {
       sendLocalBossNotification(
         'LootoGali Mega Boss Live!',
         '5 PM - 9 PM Mega Boss chest is now open on your map!',
       );
     }
+    return () => {
+      if (watchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+    };
   }, []);
 
   // Refresh boxes from Firestore
@@ -253,12 +276,17 @@ function LootoGaliApp() {
     return () => unsub();
   }, []);
 
-  // Merge live Firestore boxes with local city starter boxes so map always feels alive
+  // Prefer real Firestore boxes within walkable radius (<= 1.8km) of player/anchor; otherwise spawn true walking-distance drops (55m–270m) right around them
   const activeBoxes = useMemo(() => {
-    const cityLive = dbBoxes.filter((b) => b.city === city.name);
-    if (cityLive.length > 0) return cityLive;
+    const anchorLat = liveAnchor?.lat ?? playerCoord.lat;
+    const anchorLng = liveAnchor?.lng ?? playerCoord.lng;
+    const nearbyLive = dbBoxes.filter((b) => haversineMeters(anchorLat, anchorLng, b.lat, b.lng) <= 1800);
+    if (nearbyLive.length > 0) return nearbyLive;
+    if (liveAnchor) {
+      return buildNearbyWalkingBoxes(liveAnchor.lat, liveAnchor.lng, liveAnchor.label, 'system_walk', true);
+    }
     return buildCityStarterBoxes(city, 'starter', true);
-  }, [dbBoxes, city]);
+  }, [dbBoxes, city, liveAnchor, playerCoord.lat, playerCoord.lng]);
 
   const currentStage = useMemo(() => {
     const s = profile?.stage ?? 1;
@@ -282,9 +310,18 @@ function LootoGaliApp() {
     }
   }, []);
 
+  const stopGpsWatch = useCallback(() => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setGpsWatching(false);
+  }, []);
+
   const handleStepMove = useCallback(
     (dLat: number, dLng: number) => {
       sfx.tap();
+      stopGpsWatch();
       setGpsMode('sim');
       setGpsMessage(null);
       setPlayerCoord((prev) => {
@@ -307,7 +344,7 @@ function LootoGaliApp() {
         void flushWalkToDb();
       }, 1600);
     },
-    [flushWalkToDb],
+    [flushWalkToDb, stopGpsWatch],
   );
 
   const handleWalkTowardBox = useCallback(
@@ -324,11 +361,28 @@ function LootoGaliApp() {
 
   const handleRequestRealGps = () => {
     if (!navigator.geolocation) {
-      setGpsMessage(lang === 'ur' ? 'Is browser mein GPS mojood nahi. Walk Sim use karein.' : 'Geolocation unavailable. Use Walk Sim controls.');
+      setGpsMessage(
+        lang === 'ur'
+          ? 'Is browser mein GPS mojood nahi. Search ya Walk Pad use karein.'
+          : 'Geolocation unavailable. Use search or Walk Pad controls.',
+      );
       return;
     }
-    setGpsMessage(lang === 'ur' ? 'Live GPS location li ja rahi hai...' : 'Acquiring live GPS fix...');
-    navigator.geolocation.getCurrentPosition(
+
+    // Toggle live watch OFF if already running
+    if (gpsWatching && watchIdRef.current !== null) {
+      stopGpsWatch();
+      setGpsMode('sim');
+      setGpsMessage(lang === 'ur' ? 'Live GPS band kar diya gaya.' : 'Live GPS paused.');
+      window.setTimeout(() => setGpsMessage(null), 2200);
+      return;
+    }
+
+    setGpsWatching(true);
+    setGpsMessage(lang === 'ur' ? 'Live GPS signal connect ho raha hai...' : 'Connecting live GPS...');
+
+    let isFirstFix = true;
+    watchIdRef.current = navigator.geolocation.watchPosition(
       async (pos) => {
         const next: GeoCoord = {
           lat: pos.coords.latitude,
@@ -337,41 +391,103 @@ function LootoGaliApp() {
           timestamp: Date.now(),
           isSimulated: false,
         };
-        const check = evaluateMovementSecurity(lastCoordRef.current, next);
-        if (!check.ok && profile && check.alertType) {
-          sfx.alert();
-          setGpsMessage(check.reason || 'Anti-cheat GPS check blocked location jump.');
-          const alt = await recordSecurityAlert({
-            uid: profile.uid,
-            currentFlags: profile.securityFlags,
-            severity: 'warning',
-            alertType: check.alertType,
-            summary: check.reason || 'GPS anomaly detected.',
-            incrementFlag: true,
-          });
-          setAlerts((prev) => [alt, ...prev]);
-          setProfile((prev) => (prev ? { ...prev, securityFlags: prev.securityFlags + 1 } : prev));
-          return;
+
+        // Run anti-cheat speed check only between consecutive REAL GPS fixes
+        if (!isFirstFix && !lastCoordRef.current.isSimulated) {
+          const check = evaluateMovementSecurity(lastCoordRef.current, next);
+          if (!check.ok && profileRef.current && check.alertType) {
+            sfx.alert();
+            setGpsMessage(check.reason || 'Anti-cheat GPS check blocked location jump.');
+            const alt = await recordSecurityAlert({
+              uid: profileRef.current.uid,
+              currentFlags: profileRef.current.securityFlags,
+              severity: 'warning',
+              alertType: check.alertType,
+              summary: check.reason || 'GPS anomaly detected.',
+              incrementFlag: true,
+            });
+            setAlerts((prev) => [alt, ...prev]);
+            setProfile((prev) => (prev ? { ...prev, securityFlags: prev.securityFlags + 1 } : prev));
+            return;
+          }
+          const movedM = haversineMeters(lastCoordRef.current.lat, lastCoordRef.current.lng, next.lat, next.lng);
+          if (movedM >= 2 && movedM < 250) {
+            pendingWalkRef.current.steps += Math.round(movedM / 0.72);
+            pendingWalkRef.current.km += movedM / 1000;
+            if (walkFlushTimerRef.current) window.clearTimeout(walkFlushTimerRef.current);
+            walkFlushTimerRef.current = window.setTimeout(() => {
+              void flushWalkToDb();
+            }, 2000);
+          }
         }
+
         lastCoordRef.current = next;
         setPlayerCoord(next);
         setGpsMode('real');
-        setGpsMessage(`GPS locked (±${Math.round(pos.coords.accuracy)}m)`);
-        window.setTimeout(() => setGpsMessage(null), 3000);
+
+        setLiveAnchor((prev) => {
+          if (!prev || isFirstFix || haversineMeters(prev.lat, prev.lng, next.lat, next.lng) > 650) {
+            return {
+              lat: next.lat,
+              lng: next.lng,
+              label: lang === 'ur' ? 'Aap Ki Live Gali' : 'Your Live Street',
+            };
+          }
+          return prev;
+        });
+
+        if (isFirstFix) {
+          isFirstFix = false;
+          setSelectedBox(null);
+          setGpsMessage(
+            lang === 'ur'
+              ? `Live GPS ON (±${Math.round(pos.coords.accuracy)}m) — boxes qareeb set ho gaye!`
+              : `Live GPS active (±${Math.round(pos.coords.accuracy)}m) — walking boxes updated!`,
+          );
+          window.setTimeout(() => setGpsMessage(null), 3200);
+        }
       },
       () => {
+        stopGpsWatch();
         setGpsMessage(
           lang === 'ur'
-            ? 'GPS permission allow nahi hui. Indoor Walk Sim active hai.'
-            : 'Location permission denied. Continuing in Walk Simulator mode.',
+            ? 'GPS permission allow nahi hui. Location search ya Walk Pad use karein.'
+            : 'Location permission denied. Use street search or Walk Pad.',
         );
       },
-      { enableHighAccuracy: true, timeout: 8000 },
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 12000 },
     );
   };
 
+  const handleSelectSearchedLocation = useCallback(
+    (lat: number, lng: number, label: string) => {
+      stopGpsWatch();
+      setGpsMode('sim');
+      setSelectedBox(null);
+      const cleanLabel = label.split(',')[0].trim() || label;
+      const nextCoord: GeoCoord = {
+        lat: Number(lat.toFixed(6)),
+        lng: Number(lng.toFixed(6)),
+        timestamp: Date.now(),
+        isSimulated: true,
+      };
+      lastCoordRef.current = nextCoord;
+      setPlayerCoord(nextCoord);
+      setLiveAnchor({ lat: nextCoord.lat, lng: nextCoord.lng, label: cleanLabel });
+      setGpsMessage(
+        lang === 'ur'
+          ? `${cleanLabel}: Walking boxes (55m–270m) ready!`
+          : `${cleanLabel}: Walking chests (55m–270m) loaded!`,
+      );
+      window.setTimeout(() => setGpsMessage(null), 3200);
+    },
+    [lang, stopGpsWatch],
+  );
+
   const handleChangeCity = (nextCity: CityPreset) => {
+    stopGpsWatch();
     setCity(nextCity);
+    setLiveAnchor(null);
     setSelectedBox(null);
     setGpsMode('sim');
     setGpsMessage(null);
@@ -614,9 +730,9 @@ function LootoGaliApp() {
       </aside>
 
       {/* Main App Shell */}
-      <div className="flex-1 flex flex-col min-w-0 pb-20 lg:pb-0">
-        {/* Top Bar (Avatar/Level · Coins · Energy/Steps) */}
-        <header className="sticky top-0 z-40 h-14 px-4 lg:px-6 bg-[#0D191D]/92 backdrop-blur-md border-b border-white/8 flex items-center justify-between gap-3">
+      <div className="flex-1 flex flex-col min-w-0 pb-24 lg:pb-0">
+        {/* Top Bar (Avatar/Level · Coins · Energy/Steps · Single Auth Button) */}
+        <header className="sticky top-0 z-[600] h-14 px-3 sm:px-4 lg:px-6 bg-[#0D191D]/96 backdrop-blur-md border-b border-white/8 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="lg:hidden font-display text-lg font-bold tracking-tight whitespace-nowrap shrink-0">
               Looto<span className="text-[#F0B429]">Gali</span>
@@ -674,44 +790,6 @@ function LootoGaliApp() {
           </div>
         </header>
 
-        {/* Clean Sign-In Hero Strip for New Visitors (technical subtitle removed) */}
-        {authReady && !firebaseUser && activeTab === 'map' && (
-          <div className="mx-4 lg:mx-6 mt-4 rounded-2xl overflow-hidden border border-white/10 relative min-h-[120px] flex items-center">
-            <img
-              src={ASSETS.heroCity}
-              alt="LootoGali city treasure hunt vista"
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#0B1518]/92 via-[#0B1518]/70 to-[#0B1518]/30" />
-            <div className="relative z-10 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 w-full">
-              <div className="max-w-xl">
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#F4F1EA] leading-tight">
-                  {lang === 'ur'
-                    ? 'Apne Shehar Ki Galiyon Mein Khazana Dhoondein'
-                    : 'Hunt Hidden City Treasure & Claim Real Rewards'}
-                </h1>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleSignIn('signup')}
-                  className="h-11 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-[#F4F1EA] font-semibold text-sm whitespace-nowrap shrink-0"
-                >
-                  {lang === 'ur' ? 'Create Account' : 'Create Account'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSignIn('signin')}
-                  className="h-11 px-5 rounded-xl bg-[#F0B429] hover:bg-[#F5C54E] text-[#0B1518] font-bold text-sm whitespace-nowrap shrink-0"
-                >
-                  {lang === 'ur' ? 'Login Karein' : 'Sign In'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Offline Awareness Banner */}
         <OfflineIndicator lang={lang} />
 
@@ -729,10 +807,13 @@ function LootoGaliApp() {
               lang={lang}
               city={city}
               onChangeCity={handleChangeCity}
+              onSelectSearchedLocation={handleSelectSearchedLocation}
+              activeAreaLabel={liveAnchor?.label || city.name}
               playerCoord={playerCoord}
               onStepMove={handleStepMove}
               onRequestRealGps={handleRequestRealGps}
               gpsMode={gpsMode}
+              gpsWatching={gpsWatching}
               gpsMessage={gpsMessage}
               radarRadiusMeters={currentStage.radarMeters}
               boxes={activeBoxes}
@@ -837,7 +918,7 @@ function LootoGaliApp() {
       </div>
 
       {/* Fixed Mobile Bottom 5-Tab Bar */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0D191D]/95 backdrop-blur-md border-t border-white/10 grid grid-cols-5 items-center h-16 pb-safe">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-[600] bg-[#0D191D]/98 backdrop-blur-md border-t border-white/10 grid grid-cols-5 items-center h-16 pb-safe shadow-[0_-8px_24px_rgba(0,0,0,0.45)]">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
